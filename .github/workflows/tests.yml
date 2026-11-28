@@ -1,0 +1,76 @@
+name: Tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native-luau:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: luau-lang/luau
+          ref: '0.748'
+          path: .luau-toolchain
+          persist-credentials: false
+      - run: cmake -S .luau-toolchain -B /tmp/luau-build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build /tmp/luau-build --target Luau.Repl.CLI -j 2
+      - run: /tmp/luau-build/luau tests/run.lua
+      - run: /tmp/luau-build/luau tests/adversarial.lua
+      - run: /tmp/luau-build/luau tests/exhaustive.lua
+      - run: /tmp/luau-build/luau tests/capacity.lua
+      - run: /tmp/luau-build/luau tests/boundaries.lua
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: lua5.4 tests/run.lua
+      - run: lua5.4 tests/adversarial.lua
+      - run: lua5.4 tests/exhaustive.lua
+      - run: lua5.4 tests/capacity.lua
+      - run: lua5.4 tests/boundaries.lua
+      - run: lua5.4 tests/resource.lua
+      - run: lua5.4 tests/mock_studio.lua
+      - run: python3 tests/mutation.py --runner lua5.4
+
+  publish-v1:
+    # Publish only the first, exact Studio-tested implementation after both gates.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [native-luau, portable]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: taskmanager-release-v1
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish v1.0.0 once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$(git hash-object TaskManagerRoblox.lua)" != "3452a70bc1d293c5dec958b96f40f94fb472ba11" ]; then
+            echo "Not the exact v1.0.0 implementation; skipping."
+            exit 0
+          fi
+          if gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v1.0.0 already exists; leaving it unchanged."
+            exit 0
+          fi
+          gh release create v1.0.0 TaskManagerRoblox.lua examples/TaskManager_Studio_Test.rbxmx \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "TaskManagerRoblox 1.0.0" \
+            --notes-file docs/RELEASE_1.0.0.md \
+            --latest

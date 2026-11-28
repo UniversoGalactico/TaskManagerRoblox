@@ -1,0 +1,480 @@
+<?xml version='1.0' encoding='utf-8'?>
+<roblox version="4">
+  <External>null</External>
+  <External>nil</External>
+  <Item class="Folder" referent="RBX1">
+    <Properties>
+      <string name="Name">TaskManager_Studio_Test_rc2</string>
+    </Properties>
+    <Item class="ModuleScript" referent="RBX2">
+      <Properties>
+        <string name="Name">TaskManagerRoblox</string>
+        <ProtectedString name="Source">-- TaskManagerRoblox 0.1.0-rc.2 | cooperative task scopes for Roblox.
+local TaskManager = { VERSION = "0.1.0-rc.2" }
+local unpackValues = table.unpack
+local MAX_ACTIVE, MAX_CLEANUPS, MAX_VALUES, FAILURE_LIMIT = 1024, 64, 256, 32
+local DIAGNOSTIC_CLEANUPS = 4
+
+local function integer(n, lo, hi)
+    return type(n) == "number" and n &gt;= lo and n &lt;= hi and n % 1 == 0
+end
+
+-- Do not invoke arbitrary __tostring methods while processing failures.
+local function describe(value)
+    if type(value) == "string" then return string.sub(value, 1, 2048) end
+    if type(value) == "number" or type(value) == "boolean" then return tostring(value) end
+    return "&lt;" .. type(value) .. " error&gt;"
+end
+
+local function validReason(reason)
+    return reason == nil or (type(reason) == "string" and #reason &lt;= 256)
+end
+
+local function cancel(e, reason)
+    if e.status ~= "Queued" and e.status ~= "Running" then return false, "not-cancellable" end
+    local token = e.token
+    if token.cancelRequested then return false, "not-cancellable" end
+    if not validReason(reason) then return false, "invalid-reason" end
+    token.cancelRequested, token.cancelReason = true, reason or "cancelled"
+    -- A queued callback still owns its admission slot until delivery, but
+    -- cancellation can immediately release the user's closure and arguments.
+    if e.status == "Queued" then e.payload = nil end
+    return true
+end
+
+local function copyErrors(errors, limit)
+    local copy = {}
+    for i = 1, math.min(#errors, limit or #errors) do copy[i] = errors[i] end
+    return copy
+end
+
+local function snapshot(e, limit)
+    return {
+        id = e.id, status = e.status, cancelRequested = e.token.cancelRequested,
+        cancelReason = e.token.cancelReason, error = e.error,
+        cleanupErrors = copyErrors(e.cleanupErrors, limit),
+        cleanupErrorCount = #e.cleanupErrors,
+    }
+end
+
+local function handleFor(e)
+    local handle = {}
+    function handle:cancel(reason)
+        if not rawequal(self, handle) then return false, "wrong-owner" end
+        return cancel(e, reason)
+    end
+    function handle:getState() return snapshot(e) end
+    function handle:getResult()
+        if e.status ~= "Succeeded" then return false, e.status end
+        return true, unpackValues(e.result, 1, e.result.n)
+    end
+    function handle:isDone()
+        return e.status ~= "Queued" and e.status ~= "Running" and e.status ~= "Cleaning"
+    end
+    return handle
+end
+
+-- Context retains only a small cancellation token after the task returns,
+-- never the handle, result, scope, or completed cleanup functions.
+local function contextFor(token)
+    local context = {}
+    function context:isCancelled() return token.cancelRequested, token.cancelReason end
+    function context:deferCleanup(fn)
+        if not rawequal(self, context) then return false, "wrong-owner" end
+        local cleanups = token.cleanups
+        if not cleanups then return false, "not-running" end
+        if not rawequal(coroutine.running(), token.owner) then return false, "wrong-thread" end
+        if type(fn) ~= "function" then return false, "invalid-cleanup" end
+        if #cleanups &gt;= MAX_CLEANUPS then return false, "cleanup-limit" end
+        cleanups[#cleanups + 1] = fn
+        return true
+    end
+    return context
+end
+
+local function transition(s, e, status)
+    s.phases[e.status] = s.phases[e.status] - 1
+    e.status = status
+    if s.phases[status] ~= nil then
+        s.phases[status] = s.phases[status] + 1
+    else
+        s.active[e] = nil
+        s.activeCount = s.activeCount - 1
+        s.totals[status] = s.totals[status] + 1
+        if status == "Failed" or status == "ScheduleFailed" or #e.cleanupErrors &gt; 0 then
+            s.failureCount = s.failureCount + 1
+            s.failures[(s.failureCount - 1) % FAILURE_LIMIT + 1] = snapshot(e, DIAGNOSTIC_CLEANUPS)
+        end
+    end
+end
+
+local function execute(s, e)
+    if e.status ~= "Queued" then return end
+    local payload = e.payload
+    e.payload = nil
+    if e.token.cancelRequested then
+        transition(s, e, "Cancelled")
+        return
+    end
+    transition(s, e, "Running")
+    local token = e.token
+    token.cleanups, token.owner = {}, coroutine.running()
+    -- Protect argument unpacking and result packing as well as the body.
+    local ok, values = pcall(function()
+        return table.pack(payload.fn(contextFor(token), unpackValues(payload.args, 1, payload.args.n)))
+    end)
+    payload = nil
+    local status
+    if not ok then
+        e.error = describe(values); status = "Failed"
+    elseif values.n &gt; MAX_VALUES then
+        e.error = "result-limit"; status = "Failed"
+    elseif token.cancelRequested then
+        status = "Cancelled"
+    else
+        status = "Succeeded"
+    end
+    if status ~= "Succeeded" then values = nil end
+    -- No new registrations or cancellation after the body has returned.
+    local cleanups = token.cleanups
+    token.cleanups, token.owner = nil, nil
+    transition(s, e, "Cleaning")
+    for i = #cleanups, 1, -1 do
+        local cleanup = cleanups[i]
+        cleanups[i] = nil
+        local cleanOK, err = pcall(cleanup)
+        if not cleanOK then
+            e.cleanupErrors[#e.cleanupErrors + 1] = describe(err)
+            -- A failed cleanup makes a successful body outcome impossible.
+            -- Release results now, even if a later cleanup remains suspended.
+            if status == "Succeeded" then status, values = "Failed", nil end
+        end
+    end
+    if status == "Succeeded" then e.result = values end
+    transition(s, e, status)
+end
+
+-- Trusted scheduler must defer callback, without yielding or inline execution.
+-- Default: Roblox task.defer. A callback that is retained by the scheduler
+-- releases its scope/entry references when delivered or admission fails.
+function TaskManager.new(options)
+    if options == nil then options = {} end
+    assert(type(options) == "table" and getmetatable(options) == nil, "Invalid options")
+    for key in pairs(options) do
+        assert(key == "maxActive" or key == "defer", "Unknown option")
+    end
+    local limit = options.maxActive
+    if limit == nil then limit = 64 end
+    assert(integer(limit, 1, MAX_ACTIVE), "Invalid maxActive")
+    local scheduler = options.defer
+    if scheduler == nil and task ~= nil then scheduler = task.defer end
+    assert(type(scheduler) == "function", "Expected deferred scheduler")
+    local s = {
+        closed = false, active = {}, activeCount = 0, limit = limit, nextId = 0,
+        phases = {Queued = 0, Running = 0, Cleaning = 0},
+        totals = {Succeeded = 0, Failed = 0, Cancelled = 0, ScheduleFailed = 0},
+        failures = {}, failureCount = 0,
+    }
+    local scope = {}
+    function scope:spawn(fn, ...)
+        if not rawequal(self, scope) then return nil, "wrong-owner" end
+        if s.closed then return nil, "closed" end
+        if type(fn) ~= "function" then return nil, "invalid-task" end
+        if s.activeCount &gt;= s.limit then return nil, "capacity" end
+        if select("#", ...) &gt; MAX_VALUES then return nil, "argument-limit" end
+        s.nextId = s.nextId + 1
+        local e = {id = s.nextId, status = "Queued", token = {cancelRequested = false},
+            payload = {fn = fn, args = table.pack(...)}, cleanupErrors = {}}
+        s.active[e] = true; s.activeCount = s.activeCount + 1
+        s.phases.Queued = s.phases.Queued + 1
+        local pendingScope, pendingEntry = s, e
+        local ready, inline = false, false
+        local ok, err = pcall(scheduler, function()
+            if not ready then inline = true; return end
+            local currentScope, currentEntry = pendingScope, pendingEntry
+            pendingScope, pendingEntry = nil, nil
+            if currentEntry then execute(currentScope, currentEntry) end
+        end)
+        if not ok or inline then
+            pendingScope, pendingEntry = nil, nil
+            e.payload = nil
+            e.error = inline and "scheduler-ran-inline" or describe(err)
+            transition(s, e, "ScheduleFailed")
+            return nil, "schedule-failed", e.error
+        end
+        ready = true
+        return handleFor(e)
+    end
+    function scope:cancelAll(reason)
+        if not rawequal(self, scope) then return nil, "wrong-owner" end
+        if not validReason(reason) then return nil, "invalid-reason" end
+        local count = 0
+        for e in pairs(s.active) do
+            if cancel(e, reason) then count = count + 1 end
+        end
+        return count
+    end
+    function scope:close()
+        if not rawequal(self, scope) then return false, "wrong-owner" end
+        if s.closed then return false, "closed" end
+        s.closed = true
+        for e in pairs(s.active) do cancel(e, "scope-closed") end
+        return true
+    end
+    function scope:getStats()
+        return {
+            closed = s.closed, active = s.activeCount, maxActive = s.limit,
+            drained = s.closed and s.activeCount == 0,
+            queued = s.phases.Queued, running = s.phases.Running, cleaning = s.phases.Cleaning,
+            succeeded = s.totals.Succeeded, failed = s.totals.Failed,
+            cancelled = s.totals.Cancelled, scheduleFailed = s.totals.ScheduleFailed,
+            failureCount = s.failureCount,
+        }
+    end
+    -- Detached diagnostics; no task handles, functions or payload objects.
+    function scope:getActive()
+        local result = {}
+        for e in pairs(s.active) do
+            result[#result + 1] = snapshot(e, DIAGNOSTIC_CLEANUPS)
+        end
+        table.sort(result, function(a, b) return a.id &lt; b.id end)
+        return result
+    end
+    function scope:getFailures()
+        local result = {}
+        for i = math.max(1, s.failureCount - FAILURE_LIMIT + 1), s.failureCount do
+            local entry = s.failures[(i - 1) % FAILURE_LIMIT + 1]
+            result[#result + 1] = {
+                id = entry.id, status = entry.status, cancelRequested = entry.cancelRequested,
+                cancelReason = entry.cancelReason, error = entry.error,
+                cleanupErrors = copyErrors(entry.cleanupErrors), cleanupErrorCount = entry.cleanupErrorCount,
+            }
+        end
+        return result
+    end
+    return scope
+end
+
+return TaskManager
+</ProtectedString>
+      </Properties>
+    </Item>
+    <Item class="Script" referent="RBX3">
+      <Properties>
+        <string name="Name">StudioStress</string>
+        <ProtectedString name="Source">-- Put the folder into ServerScriptService and run Play. No assets required.
+local T = require(script.Parent.TaskManagerRoblox)
+local function waitUntil(predicate, label)
+    local deadline = os.clock() + 15
+    while not predicate() do
+        assert(os.clock() &lt; deadline, "Timeout: " .. label)
+        task.wait()
+    end
+end
+local function terminal(handle)
+    local phase = handle:getState().status
+    return phase == "Succeeded" or phase == "Failed" or phase == "Cancelled"
+end
+local passed = 0
+local function pass(label)
+    passed = passed + 1
+    print("[TaskManager][PASS] " .. label)
+end
+print("[TaskManager] " .. T.VERSION .. " | actual Roblox task.defer scheduler")
+
+local scope = T.new({maxActive=2})
+local order = {}
+local a = assert(scope:spawn(function(ctx, first, second, third)
+    assert(first==1 and second==nil and third==3)
+    assert(ctx:deferCleanup(function() order[#order+1]=1 end))
+    assert(ctx:deferCleanup(function() order[#order+1]=2 end))
+    task.wait()
+    return "ok",nil,17
+end,1,nil,3))
+local b = assert(scope:spawn(function() error("Queued cancellation executed the body") end))
+local rejected,reason = scope:spawn(function() end)
+assert(rejected==nil and reason=="capacity")
+assert(a:getState().status=="Queued")
+assert(b:cancel("before-start"))
+waitUntil(function() return terminal(a) and terminal(b) end,"queued tasks")
+assert(a:getState().status=="Succeeded" and b:getState().status=="Cancelled")
+local ok,x,y,z=a:getResult(); assert(ok and x=="ok" and y==nil and z==17)
+assert(table.concat(order,",")=="2,1")
+assert(scope:getStats().active==0)
+pass("Deferred admission, capacity, queued cancellation, nil results and LIFO cleanup")
+
+local live = T.new()
+local resource, connection, ctxRef
+local signal = Instance.new("BindableEvent")
+local seen=0
+local h=assert(live:spawn(function(ctx)
+    ctxRef=ctx
+    resource=Instance.new("Folder")
+    resource.Name="TaskManagerTemporaryResource"
+    resource.Parent=workspace
+    assert(ctx:deferCleanup(function() resource:Destroy() end))
+    connection=signal.Event:Connect(function() seen=seen+1 end)
+    assert(ctx:deferCleanup(function() connection:Disconnect() end))
+    while not ctx:isCancelled() do task.wait() end
+    local cancelled,why=ctx:isCancelled()
+    assert(cancelled and why=="scope-closed")
+end))
+waitUntil(function() return connection~=nil end,"live resources")
+signal:Fire(); waitUntil(function() return seen==1 end,"real signal")
+assert(live:close()); assert(live:spawn(function() end)==nil)
+waitUntil(function() return live:getStats().drained end,"scope drain")
+assert(h:getState().status=="Cancelled" and not connection.Connected and resource.Parent==nil)
+assert(ctxRef:deferCleanup(function() end)==false)
+signal:Fire(); task.wait(); assert(seen==1); signal:Destroy()
+pass("Cooperative cancellation and real Instance/connection cleanup")
+
+local slow=T.new({maxActive=1})
+local release=false
+local cleaning=assert(slow:spawn(function(ctx)
+    assert(ctx:deferCleanup(function() while not release do task.wait() end end))
+end))
+waitUntil(function() return cleaning:getState().status=="Cleaning" end,"cleanup yielded")
+assert(slow:getStats().active==1 and cleaning:cancel()==false)
+assert(slow:close()); assert(not slow:getStats().drained)
+release=true
+waitUntil(function() return slow:getStats().drained end,"cleanup completed")
+assert(cleaning:getState().status=="Succeeded")
+pass("Yielding cleanup holds capacity; close drains honestly")
+
+local burst=T.new({maxActive=128})
+local handles={}
+local bodies,cleanups=0,0
+for i=1,128 do
+    local k=i
+    handles[i]=assert(burst:spawn(function(ctx)
+        bodies=bodies+1
+        assert(ctx:deferCleanup(function() cleanups=cleanups+1 end))
+        if k%3==0 then task.wait() end
+        return k
+    end))
+    if i%2==0 then assert(handles[i]:cancel()) end
+end
+assert(burst:getStats().active==128)
+waitUntil(function() return burst:getStats().active==0 end,"128 tasks")
+local stats=burst:getStats()
+assert(stats.succeeded==64 and stats.cancelled==64 and stats.failed==0)
+assert(bodies==64 and cleanups==64)
+for i,h2 in ipairs(handles) do
+    if i%2==0 then assert(h2:getState().status=="Cancelled")
+    else local success,result=h2:getResult(); assert(success and result==i) end
+end
+assert(burst:close() and burst:getStats().drained)
+pass("128 deferred tasks; 64 cancelled before execution; exact result/cleanup counts")
+
+local independentA,independentB=T.new(),T.new()
+local aa=assert(independentA:spawn(function() return 1 end))
+local bb=assert(independentB:spawn(function() return 2 end))
+assert(independentA:close())
+waitUntil(function() return terminal(aa) and terminal(bb) end,"scope isolation")
+assert(aa:getState().status=="Cancelled" and bb:getState().status=="Succeeded")
+pass("Independent scopes")
+-- Cancellation does not magically wake a coroutine waiting on a signal.
+-- Explicitly release the wait to let cooperative cleanup finish.
+local waiting=T.new({maxActive=1})
+local gate=Instance.new("BindableEvent")
+local gateEntered,gateCleaned=false,false
+local w=assert(waiting:spawn(function(ctx)
+    assert(ctx:deferCleanup(function() gateCleaned=true end))
+    gateEntered=true
+    gate.Event:Wait()
+    assert(ctx:isCancelled())
+end))
+waitUntil(function() return gateEntered end,"signal wait")
+assert(waiting:close())
+assert(w:getState().status=="Running" and waiting:getStats().running==1)
+assert(not waiting:getStats().drained and not w:isDone())
+gate:Fire()
+waitUntil(function() return waiting:getStats().drained end,"signal released")
+assert(gateCleaned and w:getState().status=="Cancelled")
+gate:Destroy()
+pass("Real signal wait: cancellation does not falsely report drain")
+
+local reusable=T.new({maxActive=4})
+local handedContext,entered
+local running=assert(reusable:spawn(function(ctx)
+    handedContext=ctx; entered=true
+    while not ctx:isCancelled() do task.wait() end
+    assert(ctx:deferCleanup(function() end))
+end))
+waitUntil(function() return entered end,"context owner")
+local registered,why=handedContext:deferCleanup(function() end)
+assert(not registered and why=="wrong-thread")
+local before=reusable:getActive()
+assert(#before==1 and before[1].status=="Running" and before[1].id==running:getState().id)
+before[1].status="fake"; assert(reusable:getActive()[1].status=="Running")
+local queued=assert(reusable:spawn(function() error("Cancelled queued body executed") end))
+assert(reusable:cancelAll("reset")==2 and reusable:cancelAll()==0)
+assert(not reusable:getStats().closed)
+waitUntil(function() return reusable:getStats().active==0 end,"cancelAll")
+assert(running:getState().cancelReason=="reset" and queued:getState().status=="Cancelled")
+local after=assert(reusable:spawn(function() return 23 end))
+waitUntil(function() return after:isDone() end,"reuse")
+local good,value=after:getResult(); assert(good and value==23)
+assert(reusable:close())
+pass("Foreign coroutine rejected, detached diagnostics, cancelAll and scope reuse")
+
+-- No deliberate thrown error: malformed scheduler and oversize results return
+-- diagnostic failures normally, so Studio's debugger need not be changed.
+local calls,late=0,nil
+local wrong=T.new({defer=function(fn) late=fn; fn() end})
+local invalid,kind,detail=wrong:spawn(function() calls=calls+1 end)
+assert(not invalid and kind=="schedule-failed" and detail=="scheduler-ran-inline")
+late(); assert(calls==0 and wrong:getStats().active==0)
+assert(wrong:getFailures()[1].status=="ScheduleFailed")
+local tooMany=T.new({maxActive=4})
+local cleanups=0
+local completionOrder={}
+local values={}
+for i=1,257 do values[i]=i end
+local rejectedArgs,rejectedWhy=tooMany:spawn(function() end,table.unpack(values,1,257))
+assert(rejectedArgs==nil and rejectedWhy=="argument-limit")
+for batch=1,10 do
+    local pending={}
+    for index=1,4 do
+        local ticket=(batch-1)*4+index
+        pending[#pending+1]=assert(tooMany:spawn(function(ctx)
+            assert(ctx:deferCleanup(function()
+                cleanups=cleanups+1
+                completionOrder[#completionOrder+1]=ticket
+            end))
+            return table.unpack(values,1,257)
+        end))
+    end
+    waitUntil(function() return tooMany:getStats().active==0 end,"oversized results")
+    for _,job in ipairs(pending) do assert(job:getState().status=="Failed" and job:getState().error=="result-limit") end
+end
+local failures=tooMany:getFailures()
+assert(tooMany:getStats().failureCount==40 and #failures==32)
+for i,entry in ipairs(failures) do assert(entry.id==completionOrder[i+8]) end
+assert(cleanups==40); failures[1].error="fake"; assert(tooMany:getFailures()[1].error=="result-limit")
+pass("Admission failure and bounded error history without intentional exceptions")
+
+-- Exercise the advertised queue limit using actual Roblox deferred callbacks.
+local capacity=T.new({maxActive=1024})
+local executed=0
+local peak={}
+for i=1,1024 do
+    peak[i]=assert(capacity:spawn(function() executed=executed+1 end))
+end
+local extra,extraWhy=capacity:spawn(function() end)
+assert(extra==nil and extraWhy=="capacity" and capacity:getStats().queued==1024)
+assert(capacity:cancelAll()==1024)
+assert(capacity:getStats().active==1024)
+assert(capacity:close())
+waitUntil(function() return capacity:getStats().drained end,"1024 queued callbacks")
+assert(executed==0 and capacity:getStats().cancelled==1024 and #capacity:getActive()==0)
+for _,job in ipairs(peak) do assert(job:isDone() and job:getState().status=="Cancelled") end
+pass("1,024 queued tasks, overflow rejected, zero cancelled bodies executed")
+
+print("[TaskManager][FINAL] PASS | " .. passed .. "/9 Studio scenarios")
+</ProtectedString>
+        <bool name="Disabled">false</bool>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>
