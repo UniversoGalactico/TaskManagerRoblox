@@ -1,6 +1,6 @@
 # Integration guidance for developers and coding agents
 
-Use the standalone TaskManagerRoblox.lua as a server ModuleScript. Read README.md for the API and AUDIT.md for the validation scope.
+Use the standalone TaskManagerRoblox.lua as a server ModuleScript. Read README.md for installation, docs/API.md for exact contracts, docs/EXAMPLES.md for game patterns, and AUDIT.md for validation scope.
 
 - Create a scope per lifetime owner (match, player session, character, subsystem).
 - Call scope:spawn with a trusted function; check rejection and retain only needed handles.

@@ -77,3 +77,7 @@ The maintainer reported all nine Studio scenarios PASS for `TaskManager_Studio_T
 ## Promotion to 1.0.0
 
 The rc.2 module tested in Studio has Git blob SHA `54a1edb4d01fcb256cb143b53efd7b7dacfb4241`. The v1.0.0 module changes only the version string and header; expected blob SHA `3452a70bc1d293c5dec958b96f40f94fb472ba11`. Both Studio models are included, with the original rc.2 model preserved for reproducibility. The release workflow checks the exact module blob and requires both native and portable test jobs to succeed on main before creating the public release. No independent production load guarantee is claimed.
+
+## Release CI — v1.0.0
+
+[Run 46086941711](https://github.com/UniversoGalactico/TaskManagerRoblox/actions/runs/46086941711) completed successfully: native Luau 0.748, portable Lua 5.4 and the gated release publication. [v1.0.0](https://github.com/UniversoGalactico/TaskManagerRoblox/releases/tag/v1.0.0) is public. Earlier statements about pending CI describe the historical rc.2 review, not the current release status.
