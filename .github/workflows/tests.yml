@@ -1,0 +1,41 @@
+name: Tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native-luau:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: luau-lang/luau
+          ref: '0.748'
+          path: .luau-toolchain
+          persist-credentials: false
+      - run: cmake -S .luau-toolchain -B /tmp/luau-build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build /tmp/luau-build --target Luau.Repl.CLI -j 2
+      - run: /tmp/luau-build/luau tests/run.lua
+      - run: /tmp/luau-build/luau tests/adversarial.lua
+      - run: /tmp/luau-build/luau tests/exhaustive.lua
+      - run: /tmp/luau-build/luau tests/capacity.lua
+      - run: /tmp/luau-build/luau tests/boundaries.lua
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: lua5.4 tests/run.lua
+      - run: lua5.4 tests/adversarial.lua
+      - run: lua5.4 tests/exhaustive.lua
+      - run: lua5.4 tests/capacity.lua
+      - run: lua5.4 tests/boundaries.lua
+      - run: lua5.4 tests/resource.lua
+      - run: lua5.4 tests/mock_studio.lua
+      - run: python3 tests/mutation.py --runner lua5.4
