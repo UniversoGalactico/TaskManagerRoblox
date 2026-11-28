@@ -2,7 +2,7 @@
 
 ## Scope and verdict
 
-This candidate improves rc.1 without introducing forced thread cancellation, hard deadlines, automatic retries, or hidden scheduler loops. It is ready for real Studio integration testing, not yet a stable production release. GuardUtils and other repositories are unchanged.
+This candidate improves rc.1 without introducing forced thread cancellation, hard deadlines, automatic retries, or hidden scheduler loops. The maintainer has since reported passing real Studio integration testing; native CLI remains a separate release gate. GuardUtils and other repositories are unchanged.
 
 ## Findings and fixes
 
@@ -61,7 +61,7 @@ These measurements are environment-specific Lua 5.4 measurements, not Roblox thr
 
 Admission, cancel, state transitions and `getStats` are expected constant-time operations, excluding user work and bounded error copies. `cancelAll` / `close` traverse active tasks; `getActive` sorts up to 1,024 detached snapshots; cleanup runs at most 64 user callbacks per task. Failure history is bounded by 32 records. User-owned payloads, successful results, closures and reachable graphs are not byte-bounded.
 
-- Actual Studio scheduler behavior, Instance cleanup and signal cancellation remain unverified until the supplied importable test runs in Studio. Native Luau CI is configured but has not run; the prebuilt binary download was blocked in the local environment.
+- The maintainer reported PASS for the supplied Studio integration test. Native Luau CI is configured; the prebuilt binary download was blocked in the original local environment.
 - A body can ignore cancellation, block on a signal indefinitely, or be forcibly terminated by outside code. No cooperative supervisor can guarantee cleanup in those conditions. A cleanup can also remain suspended indefinitely.
 - The module assumes serial execution and trusted function/scheduler inputs. It is not a sandbox or a cross-Actor synchronization primitive. Retaining successful handles retains their results; callers should drop unused handles.
 - No live-server performance claim. The simulated Studio boundary is not an engine execution.

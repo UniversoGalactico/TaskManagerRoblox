@@ -1,10 +1,12 @@
 # TaskManagerRoblox 0.1.0-rc.2
 
+[![Tests](https://github.com/UniversoGalactico/TaskManagerRoblox/actions/workflows/tests.yml/badge.svg)](https://github.com/UniversoGalactico/TaskManagerRoblox/actions/workflows/tests.yml) · [MIT](LICENSE)
+
 Small, dependency-free cooperative task scopes for Roblox. **Release candidate.** Portable Lua 5.4 tests passed, and the maintainer reported all nine scenarios passed in real Roblox Studio. Native Luau CI is the remaining release gate. GuardUtils handles validation and critical sections; TaskManager supervises asynchronous work and cleanup.
 
 ## Quick start
 
-Create a ModuleScript named `TaskManagerRoblox` in `ServerScriptService` and paste `TaskManagerRoblox.lua`. The included Studio stress Script can run alongside it. For a direct check, download [the Studio model](examples/TaskManager_Studio_Test_rc2.rbxmx) and import it into ServerScriptService and press Play. No assets or debugger changes needed.
+Create a ModuleScript named `TaskManagerRoblox` in `ServerScriptService` and paste [TaskManagerRoblox.lua](TaskManagerRoblox.lua). The included [Studio stress Script](examples/StudioStress.server.lua) can run alongside it. For a direct check, download [the Studio model](examples/TaskManager_Studio_Test_rc2.rbxmx) and import it into ServerScriptService and press Play. No assets or debugger changes needed.
 
 ```lua
 local TaskManager = require(game.ServerScriptService.TaskManagerRoblox)
@@ -74,6 +76,14 @@ One serial execution context; no cross-Actor synchronization, `task.desynchroniz
 The optional `defer` function is a trusted scheduler for testing. It must enqueue callback delivery without yielding or running inline. Inline delivery is rejected without running the body; exceptions roll back admission, and later duplicate or rejected callbacks are harmless. If a scheduler loses an accepted callback, its queued slot is retained; the library cannot manufacture an acknowledgement. `task.spawn` is not an acceptable substitute for `task.defer`.
 
 References for the scheduler contract: [Roblox task library](https://create.roblox.com/docs/reference/engine/libraries/task), [RBXScriptSignal](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal), [Luau standard library](https://luau.org/library/).
+
+## Repository layout
+
+- `TaskManagerRoblox.lua` — standalone ModuleScript; the only file required in a game.
+- `examples/` — real Studio integration test and ready-to-import model.
+- `tests/` — regression, differential, exhaustive, capacity, boundary, GC, mutation and simulated-engine tests; optional benchmark.
+- `AUDIT.md` — evidence, design trade-offs and limitations.
+- `CHANGELOG.md` — version history.
 
 ## Validation
 
