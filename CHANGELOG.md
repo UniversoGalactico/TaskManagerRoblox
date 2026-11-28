@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0
+
+- First stable release gated on successful native Luau and portable CI.
+- Maintainer-reported real Studio stress validation of rc.2 (9/9).
+- Version metadata updated; core behavior unchanged.
+- Publish standalone module, importable Studio test and integration documentation.
+
 ## 0.1.0-rc.2
 
 - Protect argument unpack and result packing; enforce 256-value argument/result limits.

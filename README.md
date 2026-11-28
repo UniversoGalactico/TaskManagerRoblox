@@ -1,12 +1,12 @@
-# TaskManagerRoblox 0.1.0-rc.2
+# TaskManagerRoblox 1.0.0
 
 [![Tests](https://github.com/UniversoGalactico/TaskManagerRoblox/actions/workflows/tests.yml/badge.svg)](https://github.com/UniversoGalactico/TaskManagerRoblox/actions/workflows/tests.yml) · [MIT](LICENSE)
 
-Small, dependency-free cooperative task scopes for Roblox. **Release candidate.** Portable Lua 5.4 tests passed, and the maintainer reported all nine scenarios passed in real Roblox Studio. Native Luau CI is the remaining release gate. GuardUtils handles validation and critical sections; TaskManager supervises asynchronous work and cleanup.
+Small, dependency-free cooperative task scopes for Roblox. **First stable version, subject to the CI release gate.** Portable Lua 5.4 tests passed locally, and the maintainer reported all nine scenarios passed in real Roblox Studio on rc.2. The v1.0.0 implementation is identical except for version metadata. The [official release](https://github.com/UniversoGalactico/TaskManagerRoblox/releases) is published only after the native and portable CI jobs pass. GuardUtils handles validation and critical sections; TaskManager supervises asynchronous work and cleanup.
 
 ## Quick start
 
-Create a ModuleScript named `TaskManagerRoblox` in `ServerScriptService` and paste [TaskManagerRoblox.lua](TaskManagerRoblox.lua). The included [Studio stress Script](examples/StudioStress.server.lua) can run alongside it. For a direct check, download [the Studio model](examples/TaskManager_Studio_Test_rc2.rbxmx) and import it into ServerScriptService and press Play. No assets or debugger changes needed.
+Create a ModuleScript named `TaskManagerRoblox` in `ServerScriptService` and paste [TaskManagerRoblox.lua](TaskManagerRoblox.lua). The included [Studio stress Script](examples/StudioStress.server.lua) can run alongside it. For a direct check, download [the Studio model](examples/TaskManager_Studio_Test.rbxmx) and import it into ServerScriptService and press Play. No assets or debugger changes needed.
 
 ```lua
 local TaskManager = require(game.ServerScriptService.TaskManagerRoblox)

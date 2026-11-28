@@ -1,5 +1,5 @@
--- TaskManagerRoblox 0.1.0-rc.2 | cooperative task scopes for Roblox.
-local TaskManager = { VERSION = "0.1.0-rc.2" }
+-- TaskManagerRoblox 1.0.0 | cooperative task scopes for Roblox.
+local TaskManager = { VERSION = "1.0.0" }
 local unpackValues = table.unpack
 local MAX_ACTIVE, MAX_CLEANUPS, MAX_VALUES, FAILURE_LIMIT = 1024, 64, 256, 32
 local DIAGNOSTIC_CLEANUPS = 4

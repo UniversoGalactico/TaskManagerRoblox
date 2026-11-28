@@ -73,3 +73,7 @@ Monotonic clock measurement at package preparation: 586.26 seconds (9 min 46 s) 
 ## Subsequent Studio validation — 2026-11-27
 
 The maintainer reported all nine Studio scenarios PASS for `TaskManager_Studio_Test_rc2.rbxmx`. The full Output log was not supplied. The exact module and test script from that model are included in this repository. The native Luau CLI gate remains separate. This is an integration check, not a production load guarantee.
+
+## Promotion to 1.0.0
+
+The rc.2 module tested in Studio has Git blob SHA `54a1edb4d01fcb256cb143b53efd7b7dacfb4241`. The v1.0.0 module changes only the version string and header; expected blob SHA `3452a70bc1d293c5dec958b96f40f94fb472ba11`. Both Studio models are included, with the original rc.2 model preserved for reproducibility. The release workflow checks the exact module blob and requires both native and portable test jobs to succeed on main before creating the public release. No independent production load guarantee is claimed.
