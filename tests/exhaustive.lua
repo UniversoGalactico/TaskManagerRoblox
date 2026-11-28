@@ -12,7 +12,7 @@ local function clone(x)
 end
 local function live(e) return e and (e.phase=='Q' or e.phase=='R' or e.phase=='C') end
 local function countLive(x)
-    local n=0; for _,e in ipairs(x.entries) do if live(e) then n=n+1 end; return n
+    local n=0; for _,e in ipairs(x.entries) do if live(e) then n=n+1 end end; return n
 end
 local function request(e,reason)
     if not e or (e.phase~='Q' and e.phase~='R') or e.reason then return false end
